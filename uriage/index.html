@@ -32,6 +32,20 @@
   .total { background:#FBFAF7; color:#0E7C61; border-top:2px solid #B89B5E; border-bottom:2px solid #B89B5E; border-radius:0; padding:14px 12px; display:flex; justify-content:space-between; align-items:baseline; font-weight:700; }
   .total b { font-size:22px; font-variant-numeric:tabular-nums; }
   .note { color:var(--muted); font-size:12px; line-height:1.6; margin-top:12px; }
+
+  #printSheet { display:none; }
+  @media print {
+    body { background:#fff; }
+    header p, .bar, .note, #list, .total, button { display:none !important; }
+    header { padding:0 0 8px; }
+    #printSheet { display:block; }
+    table { width:100%; border-collapse:collapse; font-size:12px; }
+    th, td { border:1px solid #B89B5E; padding:6px 8px; text-align:left; }
+    th { background:#F3F6F4; color:#0E7C61; }
+    td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+    tfoot td { font-weight:700; color:#0E7C61; }
+    tr { break-inside:avoid; }
+  }
 </style>
 </head>
 <body>
@@ -42,10 +56,12 @@
 <main>
   <div class="bar">
     <button class="primary" type="button" id="add">項目を追加</button>
+    <button type="button" id="print">印刷</button>
     <span id="saved">読み込み中</span>
   </div>
   <div id="list"></div>
   <div class="total"><span>合計</span><b id="total">0円</b></div>
+  <div id="printSheet"></div>
   <p class="note">金額は単価×数量。サブスクアプリは「2万/月×500人」なので、金額は1か月分。YouTubeは「300万/月×10か月」。合計は各行の金額を足したもので、期間はそろえていない。「お金ョ」と「直前 ニラゴ」は手書きの読みがはっきりしないので、メモの表記のままにしてある。</p>
 </main>
 <script>
@@ -99,6 +115,7 @@ function render() {
       <div class="amt"><span>金額</span><b>${yen(amount(r))}</b></div>
     </section>`).join("");
   document.getElementById("total").textContent = yen(rows.reduce((a, r) => a + amount(r), 0));
+  fillPrintSheet();
 }
 function refreshAmounts() {
   document.querySelectorAll("section.card").forEach(card => {
@@ -107,6 +124,21 @@ function refreshAmounts() {
     if (b && rows[i]) b.textContent = yen(amount(rows[i]));
   });
   document.getElementById("total").textContent = yen(rows.reduce((a, r) => a + amount(r), 0));
+}
+
+function fillPrintSheet() {
+  const body = rows.map(r => `<tr>
+    <td>${esc(r.name)}</td>
+    <td class="num">${esc(r.price)} ${esc(r.priceUnit)}</td>
+    <td class="num">${esc(r.qty)} ${esc(r.qtyUnit)}</td>
+    <td class="num">${yen(amount(r))}</td>
+  </tr>`).join("");
+  const total = rows.reduce((a, r) => a + amount(r), 0);
+  document.getElementById("printSheet").innerHTML = `<table>
+    <thead><tr><th>項目</th><th class="num">単価</th><th class="num">人数・数量</th><th class="num">金額</th></tr></thead>
+    <tbody>${body}</tbody>
+    <tfoot><tr><td colspan="3">合計</td><td class="num">${yen(total)}</td></tr></tfoot>
+  </table>`;
 }
 function scheduleSave() {
   dirty = true;
@@ -192,6 +224,11 @@ document.addEventListener("input", (e) => {
 document.addEventListener("click", (e) => {
   const el = e.target;
   if (!(el instanceof HTMLElement)) return;
+  if (el.id === "print") {
+    fillPrintSheet();
+    window.print();
+    return;
+  }
   if (el.id === "add") {
     rows.push({id:"n"+Date.now(), name:"", price:"", priceUnit:"円", qty:"", qtyUnit:"人"});
     render(); scheduleSave();
@@ -209,6 +246,7 @@ document.addEventListener("click", (e) => {
     render(); scheduleSave();
   }
 });
+window.addEventListener("beforeprint", fillPrintSheet);
 window.addEventListener("pagehide", () => { if (dirty) push(); });
 pull(true);
 setInterval(() => { pull(false); }, 2500);
