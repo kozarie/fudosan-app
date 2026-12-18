@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>売上シミュレーション</title>
+<style>
+  :root { --ink:#1e2430; --muted:#5d6670; --band:#26384d; --line:#e1e4e8; --in:#fff8e6; --grand:#dce8f4; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family:"Hiragino Sans","Yu Gothic",sans-serif; color:#222; background:#FBFAF7; }
+  header { background:#FBFAF7; color:#0E7C61; border-bottom:2px solid #B89B5E; padding:16px 16px 14px; }
+  header h1 { margin:0; font-size:20px; }
+  header p { margin:6px 0 0; font-size:13px; color:#5E6E68; line-height:1.5; }
+  main { padding:12px 12px 36px; }
+  .bar { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; align-items:center; }
+  button { font:inherit; font-size:14px; border:1px solid #c9d0d6; background:#fff; border-radius:8px; padding:8px 12px; cursor:pointer; }
+  button.primary { background:#0E7C61; color:#fff; border-color:#0E7C61; }
+  #saved { color:var(--muted); font-size:13px; }
+  #saved.ok { color:#1d6b3a; }
+  #saved.bad { color:#a33; }
+  .card { background:#F3F6F4; border:1px solid #E4E3E0; border-top:3px solid #0E7C61; border-radius:10px; padding:12px; margin-bottom:12px; color:#222; }
+  .card .top { display:flex; gap:6px; align-items:center; margin-bottom:8px; }
+  .card .top input { flex:1; font-weight:600; }
+  label { display:block; font-size:11px; color:var(--muted); margin-bottom:2px; }
+  .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  input { font:inherit; font-size:16px; width:100%; border:1px solid #E4E3E0; background:#FBFAF7; border-radius:6px; padding:8px; color:#222; }
+  input.num { text-align:right; }
+  .amt { margin-top:8px; display:flex; justify-content:space-between; align-items:baseline; font-variant-numeric:tabular-nums; }
+  .amt b { font-size:18px; }
+  .ord { padding:6px 10px; }
+  .del { border:none; background:transparent; color:#8a4b4b; }
+  .total { background:#FBFAF7; color:#0E7C61; border-top:2px solid #B89B5E; border-bottom:2px solid #B89B5E; border-radius:0; padding:14px 12px; display:flex; justify-content:space-between; align-items:baseline; font-weight:700; }
+  .total b { font-size:22px; font-variant-numeric:tabular-nums; }
+  .note { color:var(--muted); font-size:12px; line-height:1.6; margin-top:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>売上シミュレーション</h1>
+  <p>単価と人数を変えると、金額と合計がその場で変わる。項目の追加、編集、削除、並べ替えもできる。触った内容は、この端末のブラウザに毎回自動で保存される。</p>
+</header>
+<main>
+  <div class="bar">
+    <button class="primary" type="button" id="add">項目を追加</button>
+    <span id="saved">読み込み中</span>
+  </div>
+  <div id="list"></div>
+  <div class="total"><span>合計</span><b id="total">0円</b></div>
+  <p class="note">金額は単価×数量。サブスクアプリは「2万/月×500人」なので、金額は1か月分。YouTubeは「300万/月×10か月」。合計は各行の金額を足したもので、期間はそろえていない。「お金ョ」と「直前 ニラゴ」は手書きの読みがはっきりしないので、メモの表記のままにしてある。</p>
+</main>
+<script>
+const SEED = [
+  {id:"r0", name:"サブスク アプリ", price:20000, priceUnit:"円/月", qty:500, qtyUnit:"人"},
+  {id:"r1", name:"オンライン講座", price:99800, priceUnit:"円", qty:2000, qtyUnit:"人"},
+  {id:"r2", name:"再チャレ", price:49800, priceUnit:"円", qty:1000, qtyUnit:"人"},
+  {id:"r3", name:"お金ョ", price:19800, priceUnit:"円", qty:2500, qtyUnit:"人"},
+  {id:"r4", name:"オンライン模試", price:39800, priceUnit:"円", qty:3000, qtyUnit:"人"},
+  {id:"r5", name:"直前 ニラゴ", price:25000, priceUnit:"円", qty:2500, qtyUnit:"人"},
+  {id:"r6", name:"YouTube", price:3000000, priceUnit:"円/月", qty:10, qtyUnit:"か月"},
+];
+let rows = SEED.map(r => ({...r}));
+let version = 0;
+let dirty = false;
+let saving = false;
+let timer = null;
+let editing = false;
+
+function num(v) {
+  if (v === null || v === undefined || v === "") return 0;
+  const n = Number(String(v).replace(/,/g, ""));
+  return Number.isFinite(n) ? n : 0;
+}
+function yen(n) { return n.toLocaleString("ja-JP") + "円"; }
+function esc(s) {
+  return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;","\"":"&quot;","'":"&#39;"}[c]));
+}
+function amount(r) { return num(r.price) * num(r.qty); }
+function status(text, kind) {
+  const el = document.getElementById("saved");
+  el.textContent = text;
+  el.className = kind || "";
+}
+function render() {
+  const list = document.getElementById("list");
+  list.innerHTML = rows.map((r, i) => `
+    <section class="card c${i % 7}" data-i="${i}">
+      <div class="top">
+        <input data-k="name" value="${esc(r.name)}" aria-label="項目">
+        <button class="ord" type="button" data-up="${i}">↑</button>
+        <button class="ord" type="button" data-down="${i}">↓</button>
+        <button class="del" type="button" data-del="${i}">削除</button>
+      </div>
+      <div class="grid2">
+        <div><label>単価</label><input class="num" inputmode="decimal" data-k="price" value="${r.price == null ? "" : esc(r.price)}"></div>
+        <div><label>単価の単位</label><input data-k="priceUnit" value="${esc(r.priceUnit)}"></div>
+        <div><label>人数・数量</label><input class="num" inputmode="decimal" data-k="qty" value="${r.qty == null ? "" : esc(r.qty)}"></div>
+        <div><label>数量の単位</label><input data-k="qtyUnit" value="${esc(r.qtyUnit)}"></div>
+      </div>
+      <div class="amt"><span>金額</span><b>${yen(amount(r))}</b></div>
+    </section>`).join("");
+  document.getElementById("total").textContent = yen(rows.reduce((a, r) => a + amount(r), 0));
+}
+function refreshAmounts() {
+  document.querySelectorAll("section.card").forEach(card => {
+    const i = Number(card.dataset.i);
+    const b = card.querySelector(".amt b");
+    if (b && rows[i]) b.textContent = yen(amount(rows[i]));
+  });
+  document.getElementById("total").textContent = yen(rows.reduce((a, r) => a + amount(r), 0));
+}
+function scheduleSave() {
+  dirty = true;
+  status("保存中…");
+  clearTimeout(timer);
+  timer = setTimeout(push, 250);
+}
+const KEY = "uriage-sim-color-v1";
+function push() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify({savedAt: Date.now(), rows}));
+    dirty = false;
+    status("保存した", "ok");
+  } catch (e) {
+    status("保存できなかった", "bad");
+  }
+}
+function pull(initial) {
+  try {
+    const raw = localStorage.getItem(KEY);
+    if (raw) {
+      const data = JSON.parse(raw);
+      if (data && Array.isArray(data.rows)) rows = data.rows.map(r => ({...r}));
+    }
+  } catch (e) {}
+  render();
+  if (initial) status("保存した内容を表示している", "ok");
+}
+
+document.addEventListener("focusin", (e) => { if (e.target instanceof HTMLInputElement) editing = true; });
+document.addEventListener("focusout", (e) => { if (e.target instanceof HTMLInputElement) editing = false; });
+document.addEventListener("input", (e) => {
+  const el = e.target;
+  if (!(el instanceof HTMLInputElement)) return;
+  const card = el.closest("section.card");
+  if (!card || !el.dataset.k) return;
+  const i = Number(card.dataset.i);
+  if (!rows[i]) return;
+  rows[i][el.dataset.k] = el.value;
+  refreshAmounts();
+  scheduleSave();
+});
+document.addEventListener("click", (e) => {
+  const el = e.target;
+  if (!(el instanceof HTMLElement)) return;
+  if (el.id === "add") {
+    rows.push({id:"n"+Date.now(), name:"", price:"", priceUnit:"円", qty:"", qtyUnit:"人"});
+    render(); scheduleSave();
+  }
+  if (el.dataset.up !== undefined) {
+    const i = Number(el.dataset.up);
+    if (i > 0) { const t = rows[i-1]; rows[i-1] = rows[i]; rows[i] = t; render(); scheduleSave(); }
+  }
+  if (el.dataset.down !== undefined) {
+    const i = Number(el.dataset.down);
+    if (i < rows.length - 1) { const t = rows[i+1]; rows[i+1] = rows[i]; rows[i] = t; render(); scheduleSave(); }
+  }
+  if (el.dataset.del !== undefined) {
+    rows.splice(Number(el.dataset.del), 1);
+    render(); scheduleSave();
+  }
+});
+window.addEventListener("pagehide", () => { if (dirty) push(); });
+pull(true);
+</script>
+</body>
+</html>
