@@ -37,7 +37,7 @@
 <body>
 <header>
   <h1>売上シミュレーション</h1>
-  <p>単価と人数を変えると、金額と合計がその場で変わる。項目の追加、編集、削除、並べ替えもできる。触った内容は、この端末のブラウザに毎回自動で保存される。</p>
+  <p>単価と人数を変えると、金額と合計がその場で変わる。項目の追加、編集、削除、並べ替えもできる。触った内容は共有の場所に毎回自動で保存される。同じリンクを開いている人の画面にも、数秒で反映される。</p>
 </header>
 <main>
   <div class="bar">
@@ -114,26 +114,66 @@ function scheduleSave() {
   clearTimeout(timer);
   timer = setTimeout(push, 250);
 }
-const KEY = "uriage-sim-color-v1";
-function push() {
+const STORE_KEY = "kozarie-uriage-f73f7b80c3eba80d6d2467e435ab7855";
+const READ_URL = "https://textdb.online/" + STORE_KEY;
+const WRITE_URL = "https://textdb.online/update";
+let lastStamp = 0;
+let pushSeq = 0;
+
+function snapshot() {
+  return {savedAt: Date.now(), rows};
+}
+async function push() {
+  const seq = ++pushSeq;
+  const payload = snapshot();
   try {
-    localStorage.setItem(KEY, JSON.stringify({savedAt: Date.now(), rows}));
+    const body = new URLSearchParams();
+    body.set("key", STORE_KEY);
+    body.set("value", JSON.stringify(payload));
+    const res = await fetch(WRITE_URL, {
+      method: "POST",
+      headers: {"Content-Type": "application/x-www-form-urlencoded"},
+      body
+    });
+    const info = await res.json();
+    if (!res.ok || !info || info.status !== 1) throw new Error("save failed");
+    if (seq !== pushSeq) return;
+    lastStamp = payload.savedAt;
     dirty = false;
-    status("保存した", "ok");
+    try { localStorage.setItem("uriage-sim-shared-backup", JSON.stringify(payload)); } catch (e) {}
+    status("保存した。相手の画面にも反映される", "ok");
   } catch (e) {
-    status("保存できなかった", "bad");
+    if (seq !== pushSeq) return;
+    status("共有保存できなかった", "bad");
   }
 }
-function pull(initial) {
+async function pull(initial) {
+  if (!initial && (editing || dirty || saving)) return;
   try {
-    const raw = localStorage.getItem(KEY);
-    if (raw) {
+    const res = await fetch(READ_URL + "?t=" + Date.now(), {cache: "no-store"});
+    const raw = await res.text();
+    if (raw && raw.trim()) {
       const data = JSON.parse(raw);
-      if (data && Array.isArray(data.rows)) rows = data.rows.map(r => ({...r}));
+      if (data && Array.isArray(data.rows)) {
+        const stamp = Number(data.savedAt) || 0;
+        const changed = JSON.stringify(data.rows) !== JSON.stringify(rows);
+        if (initial || (changed && stamp >= lastStamp && !editing && !dirty)) {
+          rows = data.rows.map(r => ({...r}));
+          lastStamp = stamp;
+          render();
+          if (!initial) status("相手の変更を反映した", "ok");
+        }
+      }
+    } else if (initial) {
+      render();
     }
-  } catch (e) {}
-  render();
-  if (initial) status("保存した内容を表示している", "ok");
+    if (initial) status("保存した内容を表示している", "ok");
+  } catch (e) {
+    if (initial) {
+      render();
+      status("共有の保存先を読めなかった", "bad");
+    }
+  }
 }
 
 document.addEventListener("focusin", (e) => { if (e.target instanceof HTMLInputElement) editing = true; });
@@ -171,6 +211,7 @@ document.addEventListener("click", (e) => {
 });
 window.addEventListener("pagehide", () => { if (dirty) push(); });
 pull(true);
+setInterval(() => { pull(false); }, 2500);
 </script>
 </body>
 </html>
